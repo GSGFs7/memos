@@ -1,8 +1,8 @@
 {
   "image": "ghcr.io/gsgfs7/memos",
   "tag": "personal",
-  "digest": "sha256:af35afe726540256e9404d8042dcb6aed9af38346bad579edad5cff03c9cac53",
-  "sourceCommit": "ef0c9cb7dbad588337f8af4bacd44409737b3449",
+  "digest": "sha256:111224aace1dda4f02948f8a756280c71f4f862ed506daaf0572899c94819f41",
+  "sourceCommit": "94770e718546f491bb3a9a1926d50dd90c6b5462",
   "platforms": [
     "linux/amd64",
     "linux/arm64"

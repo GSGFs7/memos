@@ -1,19 +1,15 @@
 import { create } from "@bufbuild/protobuf";
+import { Badge, Button, Input, Switch, Textarea } from "@usememos/ui";
 import { isEqual, uniq } from "lodash-es";
 import { CheckIcon, ImagePlusIcon, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { toast } from "react-hot-toast";
 import ReactionContent from "@/components/MemoReactionListView/ReactionContent";
 import ReactionPreview from "@/components/MemoReactionListView/ReactionPreview";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
 import { useInstance } from "@/contexts/InstanceContext";
 import { isFieldManaged, useManagedResource } from "@/hooks/useConfigurationQueries";
 import { useInstanceSetting, useUpdateInstanceSetting } from "@/hooks/useInstanceQueries";
 import { handleError } from "@/lib/error";
+import { showErrorToast, toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import {
   InstanceAccessMode,
@@ -132,7 +128,7 @@ const MemoRelatedSettings = () => {
       });
       const stickers = memoRelatedSetting.reactionStickers;
       if (memoRelatedSetting.reactions.some((reactionType) => stickers[reactionType]?.image === image)) {
-        toast.error(t("setting.memo.sticker-exists"));
+        showErrorToast(t("setting.memo.sticker-exists"));
         return;
       }
       const key = `sticker:${crypto.randomUUID()}`;
@@ -147,7 +143,7 @@ const MemoRelatedSettings = () => {
         }),
       );
     } catch {
-      toast.error(t("setting.memo.sticker-invalid"));
+      showErrorToast(t("setting.memo.sticker-invalid"));
     } finally {
       setIsAddingSticker(false);
     }
@@ -156,7 +152,7 @@ const MemoRelatedSettings = () => {
   const handleUpdateSetting = async () => {
     if (!canSave) return;
     if (memoRelatedSetting.reactions.length === 0) {
-      toast.error(t("setting.memo.reactions-required"));
+      showErrorToast(t("setting.memo.reactions-required"));
       return;
     }
 
@@ -185,10 +181,10 @@ const MemoRelatedSettings = () => {
             value: { case: "anonymousReactionSetting", value: updatedAnonymousSetting },
           }),
         );
-        toast.success(t("message.update-succeed"));
+        toast.add({ title: t("message.update-succeed"), type: "success" });
       }
     } catch (error: unknown) {
-      handleError(error, toast.error, { fallbackMessage: t("setting.anonymous-reaction.save-error") });
+      handleError(error, showErrorToast, { fallbackMessage: t("setting.anonymous-reaction.save-error") });
     } finally {
       setIsSaving(false);
     }
@@ -204,7 +200,7 @@ const MemoRelatedSettings = () => {
         <div
           role="region"
           aria-label={t("setting.memo.configured-reactions")}
-          className={cn("relative rounded-lg", isDraggingSticker && "ring-2 ring-primary")}
+          className={cn("relative rounded-lg", isDraggingSticker && "ring-2 ring-mu-accent")}
           onDragEnter={(event) => {
             if (!event.dataTransfer.types.includes("Files")) return;
             event.preventDefault();
@@ -233,10 +229,8 @@ const MemoRelatedSettings = () => {
           <SettingPanel
             header={
               <div className="flex items-center justify-between gap-3">
-                <span className="text-sm font-medium text-muted-foreground">{t("setting.memo.configured-reactions")}</span>
-                <Badge variant="outline" className="rounded-md px-2 py-0 text-xs font-normal">
-                  {memoRelatedSetting.reactions.length}
-                </Badge>
+                <span className="mu-body font-medium text-mu-text-secondary">{t("setting.memo.configured-reactions")}</span>
+                <Badge className="rounded-md px-2 py-0 mu-caption font-normal">{memoRelatedSetting.reactions.length}</Badge>
               </div>
             }
             footer={
@@ -249,8 +243,13 @@ const MemoRelatedSettings = () => {
                   onChange={(event) => setEditingReaction(event.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && upsertReaction()}
                 />
-                <Button variant="outline" size="sm" onClick={upsertReaction} disabled={reactionsLocked || !editingReaction.trim()}>
-                  <CheckIcon className="w-4 h-4 mr-1.5" />
+                <Button
+                  icon={<CheckIcon />}
+                  variant="neutral"
+                  size="sm"
+                  onClick={upsertReaction}
+                  disabled={reactionsLocked || !editingReaction.trim()}
+                >
                   {t("setting.memo.add-reaction")}
                 </Button>
                 <input
@@ -267,13 +266,13 @@ const MemoRelatedSettings = () => {
                   }}
                 />
                 <Button
-                  variant="outline"
+                  variant="neutral"
                   size="sm"
+                  icon={<ImagePlusIcon />}
                   onClick={() => stickerInput.current?.click()}
                   disabled={reactionsLocked || isAddingSticker || isSaving}
                   title={t("setting.memo.sticker-invalid")}
                 >
-                  <ImagePlusIcon className="size-4 mr-1.5" />
                   {t("setting.memo.upload-sticker")}
                 </Button>
               </div>
@@ -281,7 +280,7 @@ const MemoRelatedSettings = () => {
           >
             <div className="flex min-h-16 flex-wrap gap-2 px-3 py-3">
               {memoRelatedSetting.reactions.map((reactionType) => (
-                <Badge key={reactionType} variant="outline" className="flex h-8 items-center gap-2 rounded-md px-2.5 font-normal">
+                <Badge key={reactionType} className="flex h-8 items-center gap-2 rounded-md px-2.5 font-normal">
                   <ReactionPreview reactionType={reactionType} stickers={memoRelatedSetting.reactionStickers}>
                     <button
                       type="button"
@@ -293,34 +292,33 @@ const MemoRelatedSettings = () => {
                   </ReactionPreview>
                   <Button
                     variant="ghost"
-                    size="icon-sm"
+                    icon={<X />}
+                    size="sm"
                     disabled={reactionsLocked}
                     onClick={() => updatePartialSetting({ reactions: memoRelatedSetting.reactions.filter((r) => r !== reactionType) })}
                     aria-label={t("setting.memo.remove-reaction")}
-                  >
-                    <X className="size-3.5" />
-                  </Button>
+                  />
                 </Badge>
               ))}
             </div>
           </SettingPanel>
           {isDraggingSticker && (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 rounded-lg bg-background/90 text-primary">
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 rounded-lg bg-mu-surface/90 text-mu-accent">
               <ImagePlusIcon className="size-5" />
-              <span className="text-sm font-medium">{t("setting.memo.upload-sticker")}</span>
+              <span className="mu-body font-medium">{t("setting.memo.upload-sticker")}</span>
             </div>
           )}
         </div>
         {anonymousLocked && <ManagedByConfigurationChip resource={anonymousManaged} />}
         {isLoading && (
-          <p className="text-sm text-muted-foreground" role="status">
+          <p className="mu-body text-mu-text-secondary" role="status">
             {t("setting.anonymous-reaction.loading")}
           </p>
         )}
         {isError && (
           <div className="flex items-center gap-3" role="alert">
-            <p className="text-sm text-destructive">{t("setting.anonymous-reaction.load-error")}</p>
-            <Button variant="outline" onClick={() => void refetch()}>
+            <p className="mu-body text-mu-danger">{t("setting.anonymous-reaction.load-error")}</p>
+            <Button variant="neutral" onClick={() => void refetch()}>
               {t("setting.anonymous-reaction.retry")}
             </Button>
           </div>
@@ -328,7 +326,7 @@ const MemoRelatedSettings = () => {
         {!isLoading && !isError && (
           <>
             <SettingList>
-              <SettingListItem label={<label htmlFor="anonymous-reaction-enabled">{t("setting.anonymous-reaction.enabled")}</label>}>
+              <SettingListItem label={t("setting.anonymous-reaction.enabled")}>
                 <Switch
                   id="anonymous-reaction-enabled"
                   checked={anonymousSetting.enabled}
@@ -337,11 +335,11 @@ const MemoRelatedSettings = () => {
                 />
               </SettingListItem>
               {anonymousSetting.enabled && (
-                <div className="flex flex-col gap-3 bg-muted/10 px-3 py-4 sm:ps-6">
+                <div className="flex flex-col gap-3 bg-mu-hover px-3 py-4 sm:ps-6">
                   {profile.accessMode !== InstanceAccessMode.PUBLIC && (
-                    <p className="text-sm text-muted-foreground">
+                    <p className="mu-body text-mu-text-secondary">
                       {t("setting.anonymous-reaction.public-required")}{" "}
-                      <a className="text-primary underline" href="#system">
+                      <a className="text-mu-accent underline" href="#system">
                         {t("setting.system.label")}
                       </a>
                     </p>
@@ -350,7 +348,7 @@ const MemoRelatedSettings = () => {
                     title="Cloudflare Turnstile"
                     actions={
                       <a
-                        className="text-sm text-primary underline"
+                        className="mu-body text-mu-accent underline"
                         href="https://dash.cloudflare.com/?to=/:account/turnstile"
                         target="_blank"
                         rel="noreferrer"
@@ -360,7 +358,7 @@ const MemoRelatedSettings = () => {
                     }
                   >
                     <SettingList>
-                      <SettingListItem vertical label={<label htmlFor="anonymous-reaction-site-key">Site Key</label>}>
+                      <SettingListItem orientation="vertical" label="Site Key">
                         <Input
                           id="anonymous-reaction-site-key"
                           value={anonymousSetting.siteKey}
@@ -369,7 +367,7 @@ const MemoRelatedSettings = () => {
                           onChange={(event) => setAnonymousSetting({ ...anonymousSetting, siteKey: event.target.value })}
                         />
                       </SettingListItem>
-                      <SettingListItem vertical label={<label htmlFor="anonymous-reaction-secret-key">Secret Key</label>}>
+                      <SettingListItem orientation="vertical" label="Secret Key">
                         <Input
                           id="anonymous-reaction-secret-key"
                           type="password"
@@ -381,8 +379,8 @@ const MemoRelatedSettings = () => {
                         />
                       </SettingListItem>
                       <SettingListItem
-                        vertical
-                        label={<label htmlFor="anonymous-reaction-hostnames">{t("setting.anonymous-reaction.hostnames")}</label>}
+                        orientation="vertical"
+                        label={t("setting.anonymous-reaction.hostnames")}
                         description={t("setting.anonymous-reaction.hostnames-description")}
                       >
                         <Textarea
@@ -396,7 +394,7 @@ const MemoRelatedSettings = () => {
                       </SettingListItem>
                     </SettingList>
                     {incomplete && (
-                      <p className="text-xs text-muted-foreground" role="status">
+                      <p className="mu-caption text-mu-text-secondary" role="status">
                         {t("setting.anonymous-reaction.incomplete")}
                       </p>
                     )}

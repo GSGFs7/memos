@@ -19,6 +19,8 @@ func TestMigrationAnonymousReaction(t *testing.T) {
 	}{
 		{name: "official-0.31", schema: "0.31.8"},
 		{name: "personal-0.31", schema: "0.31.9", personal: true},
+		{name: "personal-26.11", schema: "26.11.1", personal: true},
+		{name: "official-26.11", schema: "26.11.1"},
 		{name: "official-calendar", schema: "26.10.1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -49,6 +51,15 @@ func TestMigrationAnonymousReaction(t *testing.T) {
 				_, err = ts.GetDriver().GetDB().ExecContext(ctx, "ALTER TABLE reaction DROP COLUMN anonymous_count")
 				require.NoError(t, err)
 			}
+			driver := getDriverFromEnv()
+			if tc.schema != "26.11.1" || tc.personal {
+				query := "DROP INDEX " + attachmentLookupIndex(driver)
+				if driver == "mysql" {
+					query += " ON attachment"
+				}
+				_, err = ts.GetDriver().GetDB().ExecContext(ctx, query)
+				require.NoError(t, err)
+			}
 			// Recreate the pre-index baseline on MySQL, whose CREATE INDEX is
 			// deliberately not idempotent. SQLite already had the memo index.
 			if tc.schema[0] == '0' && getDriverFromEnv() == "mysql" {
@@ -67,9 +78,10 @@ func TestMigrationAnonymousReaction(t *testing.T) {
 			for range 2 {
 				require.NoError(t, ts.Migrate(ctx), "migration and subsequent restart must succeed")
 			}
+			requireLookupIndexes(ctx, t, ts, driver)
 			setting, err := ts.GetInstanceBasicSetting(ctx)
 			require.NoError(t, err)
-			require.Equal(t, "26.11.1", setting.SchemaVersion)
+			require.Equal(t, "26.11.2", setting.SchemaVersion)
 			reaction, err := ts.GetReaction(ctx, &store.FindReaction{ID: &signedIn.ID})
 			require.NoError(t, err)
 			require.Equal(t, user.ID, reaction.CreatorID)

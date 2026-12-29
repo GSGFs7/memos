@@ -1,7 +1,6 @@
+import { Tooltip } from "@usememos/ui";
 import { type ReactElement, useEffect, useRef, useState } from "react";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useInstance } from "@/contexts/InstanceContext";
-import { cn } from "@/lib/utils";
 import type { InstanceSetting_ReactionSticker } from "@/types/proto/api/instance_service_pb";
 import { useTranslate } from "@/utils/i18n";
 
@@ -9,10 +8,11 @@ interface Props {
   reactionType: string;
   stickers?: Record<string, InstanceSetting_ReactionSticker>;
   count?: number;
+  names?: string[];
   children: ReactElement;
 }
 
-export default function ReactionPreview({ reactionType, stickers, count, children }: Props) {
+export default function ReactionPreview({ reactionType, stickers, count, names, children }: Props) {
   const t = useTranslate();
   const { memoRelatedSetting } = useInstance();
   const sticker = (stickers ?? memoRelatedSetting.reactionStickers)?.[reactionType];
@@ -37,9 +37,10 @@ export default function ReactionPreview({ reactionType, stickers, count, childre
   }, []);
 
   return (
-    <TooltipProvider>
-      <Tooltip open={previewOpen} onOpenChange={setPreviewOpen}>
-        <TooltipTrigger
+    <Tooltip.Provider>
+      <Tooltip.Root open={previewOpen} onOpenChange={setPreviewOpen}>
+        <Tooltip.Trigger
+          data-slot="tooltip-trigger"
           style={{ WebkitTouchCallout: "none", userSelect: "none" }}
           onPointerDown={(event) => {
             cancelPress();
@@ -73,28 +74,21 @@ export default function ReactionPreview({ reactionType, stickers, count, childre
           }}
           render={children}
         />
-        <TooltipContent
-          sideOffset={6}
-          className="max-w-64 rounded-lg border bg-popover px-3 py-2 text-left text-popover-foreground shadow-md"
-          arrowClassName={cn(
-            "bg-popover border-border",
-            "data-[side=top]:border-b data-[side=top]:border-r data-[side=bottom]:border-t data-[side=bottom]:border-l",
-            "data-[side=left]:border-t data-[side=left]:border-r data-[side=right]:border-b data-[side=right]:border-l",
-          )}
-        >
+        <Tooltip.Popup data-slot="tooltip-content" className="max-w-64">
           {sticker ? (
             <>
               <img src={sticker.image} alt={sticker.name} draggable={false} className="mx-auto my-1 size-40 object-contain" />
-              <p className="break-words text-center text-xs font-medium leading-relaxed">{sticker.name}</p>
+              <p className="break-words text-center mu-caption font-medium leading-relaxed">{sticker.name}</p>
             </>
           ) : (
             <span aria-hidden="true" className="my-2 block text-center text-4xl leading-none">
               {reactionType}
             </span>
           )}
-          {count !== undefined && <p className="text-center text-xs leading-relaxed">{t("memo.reaction-count", { count })}</p>}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+          {count !== undefined && <p className="text-center mu-caption leading-relaxed">{t("memo.reaction-count", { count })}</p>}
+          {names?.length ? <p>{names.join(", ")}</p> : null}
+        </Tooltip.Popup>
+      </Tooltip.Root>
+    </Tooltip.Provider>
   );
 }

@@ -31,7 +31,7 @@ vi.mock("@/contexts/InstanceContext", () => ({
   }),
 }));
 vi.mock("@/utils/i18n", () => ({ useTranslate: () => (key: string) => key, findNearestMatchedLanguage: () => "en" }));
-vi.mock("react-hot-toast", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("@/lib/toast", () => ({ toast: { add: vi.fn() }, showErrorToast: vi.fn() }));
 
 beforeEach(() => {
   mocks.save.mockReset().mockResolvedValue(undefined);

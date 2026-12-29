@@ -198,10 +198,14 @@ func (s *Store) applyMigrations(ctx context.Context, currentSchemaVersion, targe
 
 	migrationsApplied := 0
 	for _, file := range files {
-		if !shouldApplyMigration(file.parsed, current, target) {
+		// The previous personal 26.11.1 added anonymous_count instead of
+		// upstream's attachment index. Replay only that missing migration.
+		personalIndex := currentSchemaVersion == "26.11.1" && hasAnonymousCount &&
+			strings.HasSuffix(file.path, "/26.11/00__add_attachment_memo_index.sql")
+		if !personalIndex && !shouldApplyMigration(file.parsed, current, target) {
 			continue
 		}
-		if strings.HasSuffix(file.path, "/26.11/00__anonymous_reaction.sql") && hasAnonymousCount {
+		if strings.HasSuffix(file.path, "/26.11/01__anonymous_reaction.sql") && hasAnonymousCount {
 			continue
 		}
 		slog.Info("applying migration",

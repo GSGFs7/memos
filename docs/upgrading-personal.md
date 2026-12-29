@@ -1,18 +1,34 @@
 # Upgrading the personal fork
 
-The upstream baseline is `26.11.0`. Personal features are anonymous reactions,
+The upstream baseline is `26.11.3`. Personal features are anonymous reactions,
 image stickers, crawler blocking, and the GHCR/Kubernetes deployment configuration.
 Keep `main` for upstream history and integrate stable tags on `sync/<version>`
 branches created from `personal`. Keep emergency backports separate from feature
 changes. Do not rewrite published `personal` history.
+
+## Upgrading to the 26.11.3 fork
+
+Back up the database and attachments before deployment. Stop all writers and
+start one new instance first. The attachment index can take time to build.
+The schema advances to `26.11.2`. Both the old personal and upstream databases
+can report `26.11.1`. The personal database has the anonymous counter and needs
+the attachment index. The upstream database has the index and needs the counter.
+The migrator uses the counter column to distinguish the two. After interrupted
+MySQL DDL, inspect both objects before retrying.
+
+Signed-in users get the full emoji picker with configured reactions first.
+Visitors can add only configured reactions after verification. Keep
+`MEMO_RELATED` in personal configuration files. Binary Protobuf clients should
+use this fork's schema. `InstanceProfile` keeps anonymous verification on field 9
+and exposes AI features on field 10. JSON field names are unchanged.
 
 ## 0.31 personal to 26.11
 
 - REST moves from `/api/v1` to `/api`; Connect procedures use `memos.api`.
   Update external clients and reverse proxy rules. The Kubernetes probes in this
   repository already use the new profile route.
-- The schema advances to `26.11.1`, independently of the application version.
-  All drivers add `anonymous_count` through `26.11/00__anonymous_reaction.sql`.
+- The schema advances to `26.11.2`, independently of the application version.
+  All drivers add `anonymous_count` through `26.11/01__anonymous_reaction.sql`.
   The migrator checks the actual table before the transaction and skips that
   addition when the old personal `0.31.9` database already has the column.
   Existing reaction rows, aggregate counts, sticker maps and anonymous settings

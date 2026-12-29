@@ -1,4 +1,4 @@
-> This is a personal fork based on [Memos 26.11.0](https://github.com/usememos/memos/releases/tag/26.11.0), maintained for personal use and customization.
+> This is a personal fork based on [Memos 26.11.3](https://github.com/usememos/memos/releases/tag/26.11.3), maintained for personal use and customization.
 >
 > The release badges, and live demo below refer to the upstream project.
 

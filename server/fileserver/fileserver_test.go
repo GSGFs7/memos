@@ -192,6 +192,78 @@ func TestServeAttachmentFile_StorageFailureIsAJSONError(t *testing.T) {
 	}
 }
 
+// External attachments store no blob; the file route answers with a redirect
+// to the recorded external URL, for thumbnail requests as well as full reads,
+// instead of an empty 200 body (usememos/memos#6573).
+func TestServeAttachmentFile_ExternalAttachmentRedirectsToReference(t *testing.T) {
+	ctx := context.Background()
+	svc, fs, stores, cleanup := newShareAttachmentTestServices(ctx, t)
+	defer cleanup()
+
+	creator, err := svc.Store.CreateUser(ctx, &store.User{
+		Username: "external-owner",
+		Role:     store.RoleUser,
+		Email:    "external-owner@example.com",
+	})
+	require.NoError(t, err)
+	creatorCtx := context.WithValue(ctx, auth.UserIDContextKey, creator.ID)
+
+	memo, err := svc.CreateMemo(creatorCtx, &apipb.CreateMemoRequest{Memo: &apipb.Memo{
+		Content:    "external attachment",
+		Visibility: apipb.Visibility_PUBLIC,
+	}})
+	require.NoError(t, err)
+	memoUID := strings.TrimPrefix(memo.Name, "memos/")
+	storedMemo, err := stores.GetMemo(ctx, &store.FindMemo{UID: &memoUID})
+	require.NoError(t, err)
+	require.NotNil(t, storedMemo)
+
+	// Memo import is the path that records EXTERNAL rows: the reference is
+	// the external URL and the row carries no blob.
+	attachment, err := stores.CreateAttachment(ctx, &store.Attachment{
+		UID:         random.UUID(),
+		CreatorID:   creator.ID,
+		MemoID:      &storedMemo.ID,
+		Filename:    "linked.png",
+		Type:        "image/png",
+		Size:        1234,
+		StorageType: storepb.AttachmentStorageType_EXTERNAL,
+		Reference:   "https://cdn.example.com/linked.png",
+	})
+	require.NoError(t, err)
+
+	e := http.NewServeMux()
+	fs.RegisterRoutes(e, http.HandlerFunc(httphandler.NotFound))
+
+	url := fmt.Sprintf("/file/attachments/%s/%s", attachment.UID, attachment.Filename)
+	for _, suffix := range []string{"", "?thumbnail=true"} {
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, url+suffix, nil))
+		require.Equal(t, http.StatusFound, rec.Code, "request %q", suffix)
+		require.Equal(t, attachment.Reference, rec.Header().Get("Location"))
+	}
+
+	// A stored reference that is not a servable http(s) URL cannot be
+	// redirected to; the request fails instead of serving another scheme,
+	// a hostless URL, or an empty body.
+	for _, reference := range []string{"javascript:alert(1)", "https://:443/file"} {
+		badAttachment, err := stores.CreateAttachment(ctx, &store.Attachment{
+			UID:         random.UUID(),
+			CreatorID:   creator.ID,
+			MemoID:      &storedMemo.ID,
+			Filename:    "not-a-url.png",
+			Type:        "image/png",
+			StorageType: storepb.AttachmentStorageType_EXTERNAL,
+			Reference:   reference,
+		})
+		require.NoError(t, err)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/file/attachments/%s/%s", badAttachment.UID, badAttachment.Filename), nil))
+		require.Equal(t, http.StatusInternalServerError, rec.Code, "reference %q", reference)
+		require.Empty(t, rec.Header().Get("Location"), "reference %q", reference)
+	}
+}
+
 func TestServeAttachmentFile_ShareTokenAllowsDirectMemoAttachment(t *testing.T) {
 	ctx := context.Background()
 	svc, fs, stores, cleanup := newShareAttachmentTestServices(ctx, t)
@@ -350,9 +422,9 @@ func TestServeAttachmentFile_CommentUsesOwnVisibility(t *testing.T) {
 		Content:  []byte("comment image"),
 	}})
 	require.NoError(t, err)
-	comment, err := svc.CreateMemoComment(commenterCtx, &apipb.CreateMemoCommentRequest{
-		Parent: parent.Name,
-		Comment: &apipb.Memo{
+	comment, err := svc.CreateMemo(commenterCtx, &apipb.CreateMemoRequest{
+		Memo: &apipb.Memo{
+			Parent:      new(parent.Name),
 			Content:     "comment",
 			Visibility:  apipb.Visibility_PUBLIC,
 			Attachments: []*apipb.Attachment{{Name: attachment.Name}},
@@ -472,9 +544,9 @@ func TestServeAttachmentFile_ShareTokenRejectsCommentAttachment(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = svc.CreateMemoComment(commenterCtx, &apipb.CreateMemoCommentRequest{
-		Parent: parentMemo.Name,
-		Comment: &apipb.Memo{
+	_, err = svc.CreateMemo(commenterCtx, &apipb.CreateMemoRequest{
+		Memo: &apipb.Memo{
+			Parent:     new(parentMemo.Name),
 			Content:    "comment with attachment",
 			Visibility: apipb.Visibility_PROTECTED,
 			Attachments: []*apipb.Attachment{
@@ -815,6 +887,13 @@ func TestServeAttachmentFile_PrivateInstanceDeniesAnonymous(t *testing.T) {
 	// Private instance: the same anonymous request is denied.
 	setInstanceAccessMode(ctx, t, stores, storepb.InstanceAccessMode_INSTANCE_ACCESS_MODE_PRIVATE)
 	require.Equal(t, http.StatusUnauthorized, anonymousGet())
+
+	// A stale browser session is treated as anonymous, not as a server error.
+	req = httptest.NewRequest(http.MethodGet, url, nil)
+	req.AddCookie(newExpiredRefreshTokenCookie(ctx, t, stores, creator.ID, svc.Secret))
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusUnauthorized, rec.Code)
 }
 
 // TestServeUserAvatar_PrivateInstanceRequiresAuth verifies that avatars are exposed
@@ -860,6 +939,13 @@ func TestServeUserAvatar_PrivateInstanceRequiresAuth(t *testing.T) {
 	// Private instance: anonymous avatar access is denied.
 	setInstanceAccessMode(ctx, t, stores, storepb.InstanceAccessMode_INSTANCE_ACCESS_MODE_PRIVATE)
 	require.Equal(t, http.StatusUnauthorized, anonymousGet().Code)
+
+	// A stale browser session is treated as anonymous, not as a server error.
+	req = httptest.NewRequest(http.MethodGet, "/file/users/avatar-owner/avatar", nil)
+	req.AddCookie(newExpiredRefreshTokenCookie(ctx, t, stores, owner.ID, svc.Secret))
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusUnauthorized, rec.Code)
 
 	// An authenticated private-instance response must not be stored by shared
 	// or browser caches.
@@ -1191,4 +1277,56 @@ func TestServeAttachmentFile_MissingLocalFileIsAJSONError(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, rec.Code)
 	require.Equal(t, "application/json", rec.Header().Get("Content-Type"))
 	require.JSONEq(t, `{"message":"attachment file not found"}`, rec.Body.String())
+}
+
+func TestServeAttachmentFile_LocalIndexHTML(t *testing.T) {
+	ctx := context.Background()
+	svc, fs, cleanup := newSharedProfileTestServices(ctx, t)
+	defer cleanup()
+	configureLocalStorage(ctx, t, svc.Store)
+
+	htmlBody := []byte("<!doctype html><html><body>hello</body></html>")
+	htmlAttachment := createPublicImageMemo(ctx, t, svc, "local-index-owner", "index.html", "text/html", htmlBody)
+	audioBody := []byte("ID3-local-audio-bytes")
+	audioAttachment := createPublicImageMemo(ctx, t, svc, "local-audio-owner", "index.html", "audio/mpeg", audioBody)
+
+	e := http.NewServeMux()
+	fs.RegisterRoutes(e, http.HandlerFunc(httphandler.NotFound))
+
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/file/%s/index.html", htmlAttachment.Name), nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Empty(t, rec.Header().Get("Location"))
+	require.Equal(t, htmlBody, rec.Body.Bytes())
+	require.Equal(t, "application/octet-stream", rec.Header().Get("Content-Type"))
+	require.Equal(t, `attachment; filename="index.html"`, rec.Header().Get("Content-Disposition"))
+	require.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"))
+
+	rangeReq := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/file/%s/index.html", htmlAttachment.Name), nil)
+	rangeReq.Header.Set("Range", "bytes=0-14")
+	rangeRec := httptest.NewRecorder()
+	e.ServeHTTP(rangeRec, rangeReq)
+	require.Equal(t, http.StatusPartialContent, rangeRec.Code)
+	require.Equal(t, htmlBody[:15], rangeRec.Body.Bytes())
+	require.Equal(t, fmt.Sprintf("bytes 0-14/%d", len(htmlBody)), rangeRec.Header().Get("Content-Range"))
+
+	audioRec := httptest.NewRecorder()
+	e.ServeHTTP(audioRec, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/file/%s/index.html", audioAttachment.Name), nil))
+	require.Equal(t, http.StatusOK, audioRec.Code)
+	require.Empty(t, audioRec.Header().Get("Location"))
+	require.Equal(t, audioBody, audioRec.Body.Bytes())
+	require.Equal(t, "audio/mpeg", audioRec.Header().Get("Content-Type"))
+
+	uid := strings.TrimPrefix(htmlAttachment.Name, "attachments/")
+	stored, err := svc.Store.GetAttachment(ctx, &store.FindAttachment{UID: &uid})
+	require.NoError(t, err)
+	localPath := fs.resolveLocalPath(stored.Reference)
+	require.NoError(t, os.Remove(localPath))
+	require.NoError(t, os.Mkdir(localPath, 0o755))
+
+	dirRec := httptest.NewRecorder()
+	e.ServeHTTP(dirRec, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/file/%s/index.html", htmlAttachment.Name), nil))
+	require.Equal(t, http.StatusNotFound, dirRec.Code)
+	require.Equal(t, "application/json", dirRec.Header().Get("Content-Type"))
+	require.JSONEq(t, `{"message":"attachment file not found"}`, dirRec.Body.String())
 }

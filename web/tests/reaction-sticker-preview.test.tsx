@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ReactionView from "@/components/MemoReactionListView/ReactionView";
 import { State } from "@/types/proto/api/common_pb";
 import { MemoSchema } from "@/types/proto/api/memo_service_pb";
-import { UserSchema } from "@/types/proto/api/user_service_pb";
 
 const actions = vi.hoisted(() => ({ click: vi.fn(), canReact: true }));
 vi.mock("@/components/MemoReactionListView/hooks", () => ({
@@ -37,13 +36,12 @@ function hold() {
 describe("sticker reaction preview", () => {
   it("shows the same total reaction count in the emoji button and preview", () => {
     vi.useFakeTimers();
-    const users = [create(UserSchema, { name: "users/1", displayName: "管理员", username: "admin" })];
-    render(<ReactionView memo={create(MemoSchema)} reactionType="😡" users={users} anonymousCount={2} />);
-    const trigger = screen.getByRole("button", { name: /😡\s*3/ });
+    render(<ReactionView memo={create(MemoSchema)} reactionType="😡" names={["管理员"]} count={3} />);
+    const trigger = screen.getByRole("button", { name: /enraged face: 3/ });
     fireEvent.pointerDown(trigger, touch);
     hold();
     const preview = document.querySelector("[data-slot=tooltip-content]")!;
-    expect(preview).toHaveClass("bg-popover", "text-popover-foreground", "max-w-64");
+    expect(preview).toHaveClass("max-w-64");
     expect(preview.querySelector("span")).toHaveClass("text-4xl");
     expect(preview.querySelector("span")).toHaveTextContent("😡");
     expect(preview.querySelector("p")?.textContent).toBe("3 次表态");
@@ -52,8 +50,8 @@ describe("sticker reaction preview", () => {
 
   it("previews on long press and suppresses the click after release, while allowing the next tap", () => {
     vi.useFakeTimers();
-    render(<ReactionView memo={create(MemoSchema)} reactionType="sticker:wave" users={[]} anonymousCount={1} />);
-    const trigger = screen.getByRole("button", { name: /Wave\s*1/ });
+    render(<ReactionView memo={create(MemoSchema)} reactionType="sticker:wave" names={[]} count={1} />);
+    const trigger = screen.getByRole("button", { name: /Wave: 1/ });
     fireEvent.pointerDown(trigger, touch);
     expect(document.querySelector("[data-slot=tooltip-content]")).toBeNull();
     hold();
@@ -77,7 +75,7 @@ describe("sticker reaction preview", () => {
 
   it.each(["pointerMove", "pointerCancel", "pointerLeave"] as const)("cancels long press on %s", (event) => {
     vi.useFakeTimers();
-    render(<ReactionView memo={create(MemoSchema)} reactionType="sticker:wave" users={[]} />);
+    render(<ReactionView memo={create(MemoSchema)} reactionType="sticker:wave" names={[]} count={1} />);
     const trigger = screen.getByRole("button", { name: /Wave/ });
     fireEvent.pointerDown(trigger, touch);
     fireEvent[event](trigger, { ...touch, clientY: 40 });
@@ -89,7 +87,7 @@ describe("sticker reaction preview", () => {
   it("allows long pressing archived reactions without permission to react", () => {
     vi.useFakeTimers();
     actions.canReact = false;
-    render(<ReactionView memo={create(MemoSchema, { state: State.ARCHIVED })} reactionType="sticker:wave" users={[]} />);
+    render(<ReactionView memo={create(MemoSchema, { state: State.ARCHIVED })} reactionType="sticker:wave" names={[]} count={1} />);
     const trigger = screen.getByRole("img", { name: "Wave" }).closest("[data-slot=tooltip-trigger]")!;
     fireEvent.pointerDown(trigger, touch);
     hold();
@@ -100,8 +98,8 @@ describe("sticker reaction preview", () => {
   });
 
   it("previews the image on hover without adding a reaction or extra controls", async () => {
-    render(<ReactionView memo={create(MemoSchema)} reactionType="sticker:wave" users={[]} anonymousCount={1} />);
-    const trigger = screen.getByRole("button", { name: /Wave\s*1/ });
+    render(<ReactionView memo={create(MemoSchema)} reactionType="sticker:wave" names={[]} count={1} />);
+    const trigger = screen.getByRole("button", { name: /Wave: 1/ });
     expect(screen.getAllByRole("button")).toHaveLength(1);
     fireEvent.pointerEnter(trigger, { pointerType: "mouse" });
     fireEvent.mouseOver(trigger);
@@ -118,7 +116,7 @@ describe("sticker reaction preview", () => {
 
   it("allows hovering archived reactions without permission to react", async () => {
     actions.canReact = false;
-    render(<ReactionView memo={create(MemoSchema, { state: State.ARCHIVED })} reactionType="sticker:wave" users={[]} />);
+    render(<ReactionView memo={create(MemoSchema, { state: State.ARCHIVED })} reactionType="sticker:wave" names={[]} count={1} />);
     const trigger = screen.getByRole("img", { name: "Wave" }).closest("[data-slot=tooltip-trigger]")!;
     fireEvent.pointerEnter(trigger, { pointerType: "mouse" });
     fireEvent.mouseOver(trigger);
@@ -131,7 +129,7 @@ describe("sticker reaction preview", () => {
   });
 
   it("does not add preview controls to emoji reactions", () => {
-    render(<ReactionView memo={create(MemoSchema)} reactionType="👍" users={[]} />);
+    render(<ReactionView memo={create(MemoSchema)} reactionType="👍" names={[]} count={1} />);
     expect(screen.getAllByRole("button")).toHaveLength(1);
   });
 });

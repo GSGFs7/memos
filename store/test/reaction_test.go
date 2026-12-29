@@ -30,6 +30,13 @@ func TestReactionStore(t *testing.T) {
 	require.NotNil(t, reaction)
 	require.NotEmpty(t, reaction.ID)
 
+	repeated, err := ts.UpsertReaction(ctx, &store.Reaction{
+		CreatorID: user.ID, MemoID: memo.ID, ReactionType: "💗",
+	})
+	require.NoError(t, err)
+	require.Equal(t, reaction.ID, repeated.ID)
+	require.Equal(t, reaction.CreatedTs, repeated.CreatedTs)
+
 	reactions, err := ts.ListReactions(ctx, &store.FindReaction{
 		MemoID: &memo.ID,
 	})
@@ -544,7 +551,7 @@ func TestAnonymousReactionMigration(t *testing.T) {
 	require.NoError(t, err)
 	setting, err := ts.GetInstanceBasicSetting(ctx)
 	require.NoError(t, err)
-	setting.SchemaVersion = "26.10.1"
+	setting.SchemaVersion = "26.11.1"
 	_, err = ts.UpsertInstanceSetting(ctx, &storepb.InstanceSetting{Key: storepb.InstanceSettingKey_BASIC, Value: &storepb.InstanceSetting_BasicSetting{BasicSetting: setting}})
 	require.NoError(t, err)
 	require.NoError(t, ts.Migrate(ctx))

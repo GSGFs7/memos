@@ -1,17 +1,21 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createElement, useMemo, useState, useSyncExternalStore } from "react";
-import toast from "react-hot-toast";
 import { CHALLENGE_TOKEN_HEADER } from "@/components/ChallengeWidget";
 import { memoServiceClient } from "@/connect";
 import { useInstance } from "@/contexts/InstanceContext";
 import { useResolvedUsersByNames } from "@/contexts/MentionResolutionContext";
 import useCurrentUser from "@/hooks/useCurrentUser";
 import { memoKeys } from "@/hooks/useMemoQueries";
+import { useToggleReaction } from "@/hooks/useReactionQueries";
+import { useSpaces } from "@/hooks/useSpaceQueries";
+import { extractUsernameFromName } from "@/lib/resource-names";
+import { showErrorToast } from "@/lib/toast";
 import { State } from "@/types/proto/api/common_pb";
 import type { Memo, Reaction } from "@/types/proto/api/memo_service_pb";
 import { Visibility } from "@/types/proto/api/memo_service_pb";
-import type { User } from "@/types/proto/api/user_service_pb";
+import { SpaceMember_Role } from "@/types/proto/api/space_service_pb";
 import { useTranslate } from "@/utils/i18n";
+import { isSuperUser } from "@/utils/user";
 import AnonymousReactionDialog from "./AnonymousReactionDialog";
 import {
   anonymousReactionRevision,
@@ -21,50 +25,30 @@ import {
   subscribeAnonymousReactions,
 } from "./anonymous-reactions";
 
-export interface ReactionGroupEntry {
-  users: User[];
-  anonymousCount: number;
-}
-export type ReactionGroup = Map<string, ReactionGroupEntry>;
-
-export const useReactionGroups = (reactions: Reaction[]): ReactionGroup => {
-  const creatorNames = useMemo(() => reactions.filter((r) => r.creator).map((r) => r.creator), [reactions]);
-  const userMap = useResolvedUsersByNames(creatorNames);
-
+export const useReactionGroups = (reactions: Reaction[]) => {
+  const creatorNames = useMemo(() => reactions.flatMap((reaction) => (reaction.creator ? [reaction.creator] : [])), [reactions]);
+  const users = useResolvedUsersByNames(creatorNames);
   return useMemo(() => {
-    const reactionGroup = new Map<string, ReactionGroupEntry>();
+    const groups = new Map<string, { anonymousCount: number; names: string[] }>();
     for (const reaction of reactions) {
-      const entry = reactionGroup.get(reaction.reactionType) ?? { users: [], anonymousCount: 0 };
-      if (reaction.anonymousCount > 0n) {
-        entry.anonymousCount += Number(reaction.anonymousCount);
-      } else {
-        const user = userMap?.get(reaction.creator);
-        if (!user) continue;
-        entry.users.push(user);
-      }
-      reactionGroup.set(reaction.reactionType, entry);
+      const group = groups.get(reaction.reactionType) ?? { anonymousCount: 0, names: [] };
+      const user = users.get(reaction.creator);
+      group.anonymousCount += Number(reaction.anonymousCount);
+      if (reaction.creator) group.names.push(user?.displayName || user?.username || extractUsernameFromName(reaction.creator));
+      groups.set(reaction.reactionType, group);
     }
-    return reactionGroup;
-  }, [reactions, userMap]);
+    return groups;
+  }, [reactions, users]);
 };
 
-interface UseReactionActionsOptions {
-  memo: Memo;
-  onComplete?: () => void;
-}
-
-export const useReactionActions = ({ memo, onComplete }: UseReactionActionsOptions) => {
+export const useReactionActions = ({ memo }: { memo: Memo }) => {
   const currentUser = useCurrentUser();
   const queryClient = useQueryClient();
-  const { profile } = useInstance();
+  const { profile, memoRelatedSetting } = useInstance();
   const t = useTranslate();
   useSyncExternalStore(subscribeAnonymousReactions, anonymousReactionRevision);
   const [reactionType, setReactionType] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
-  const canReact =
-    Boolean(currentUser) ||
-    Boolean(profile.anonymousReactionChallenge && memo.visibility === Visibility.PUBLIC && !memo.space && memo.state !== State.ARCHIVED);
-
   const refreshMemo = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: memoKeys.detail(memo.name) }),
@@ -84,12 +68,12 @@ export const useReactionActions = ({ memo, onComplete }: UseReactionActionsOptio
       );
       finishAnonymousReaction(memo.name, selectedType, true);
       setReactionType(null);
-      onComplete?.();
+
       // A refresh failure must not turn an accepted addition into a failed submission.
       await refreshMemo().catch((error: unknown) => console.error(error));
     } catch {
       finishAnonymousReaction(memo.name, selectedType, false);
-      toast.error(t("memo.anonymous-reaction-error"));
+      showErrorToast(t("memo.anonymous-reaction-error"));
       setReactionType(null);
     } finally {
       setPending(false);
@@ -105,7 +89,7 @@ export const useReactionActions = ({ memo, onComplete }: UseReactionActionsOptio
     },
     onError: () => {
       if (!reactionType || pending) return;
-      toast.error(t("memo.anonymous-reaction-error"));
+      showErrorToast(t("memo.anonymous-reaction-error"));
       setReactionType(null);
     },
     onClose: () => {
@@ -113,46 +97,33 @@ export const useReactionActions = ({ memo, onComplete }: UseReactionActionsOptio
     },
   });
 
-  const hasReacted = (reactionType: string) => {
-    return currentUser
-      ? memo.reactions.some((r) => r.reactionType === reactionType && r.creator === currentUser.name)
-      : hasAnonymousReaction(memo.name, reactionType);
+  const admin = isSuperUser(currentUser);
+  const { data: spaces } = useSpaces(currentUser?.name, { enabled: Boolean(memo.space) && !admin });
+  const role = spaces?.find((space) => space.name === memo.space)?.currentUserRole;
+  const active = Boolean(currentUser) && currentUser?.state !== State.ARCHIVED && memo.state !== State.ARCHIVED;
+  const anonymous =
+    !currentUser &&
+    Boolean(profile.anonymousReactionChallenge && memo.visibility === Visibility.PUBLIC && !memo.space && memo.state !== State.ARCHIVED);
+  const canReact =
+    anonymous ||
+    (active &&
+      (admin ||
+        ((!memo.space || role === SpaceMember_Role.ADMIN || role === SpaceMember_Role.USER) &&
+          (memo.visibility !== Visibility.PRIVATE || memo.creator === currentUser?.name))));
+  const { toggleReaction, isPending } = useToggleReaction(memo, currentUser?.name);
+  const hasReacted = (reactionType: string) =>
+    !currentUser
+      ? hasAnonymousReaction(memo.name, reactionType)
+      : memo.reactions.some((reaction) => reaction.reactionType === reactionType && reaction.creator === currentUser?.name);
+
+  const handleReactionClick = (reactionType: string) => {
+    if (anonymous && !pending && !hasReacted(reactionType) && memoRelatedSetting.reactions.includes(reactionType)) {
+      setReactionType(reactionType);
+      return true;
+    }
+    if (!active || (!canReact && !hasReacted(reactionType))) return false;
+    return toggleReaction(reactionType);
   };
 
-  const handleReactionClick = async (reactionType: string) => {
-    if (!canReact || pending) return;
-    if (!currentUser) {
-      if (!hasReacted(reactionType)) {
-        setReactionType(reactionType);
-      }
-      return;
-    }
-
-    try {
-      if (hasReacted(reactionType)) {
-        const reactions = memo.reactions.filter(
-          (reaction) => reaction.reactionType === reactionType && reaction.creator === currentUser.name,
-        );
-        await Promise.all(reactions.map((reaction) => memoServiceClient.deleteMemoReaction({ name: reaction.name })));
-      } else {
-        await memoServiceClient.upsertMemoReaction({
-          parent: memo.name,
-          reaction: { reactionType },
-        });
-      }
-      // Refetch the memo to get updated reactions and invalidate cache
-      const updatedMemo = await memoServiceClient.getMemo({ name: memo.name });
-      queryClient.setQueryData(memoKeys.detail(memo.name), updatedMemo);
-      queryClient.invalidateQueries({ queryKey: memoKeys.lists() });
-      // If this memo is a comment, refresh the parent's comments list so the comment's reactions update in the UI
-      if (memo.parent) {
-        queryClient.invalidateQueries({ queryKey: memoKeys.comments(memo.parent) });
-      }
-    } catch {
-      // skip error
-    }
-    onComplete?.();
-  };
-
-  return { hasReacted, handleReactionClick, canReact, pending, challengeDialog };
+  return { hasReacted, handleReactionClick, isPending: isPending || pending, canReact, canWithdraw: active, challengeDialog, anonymous };
 };

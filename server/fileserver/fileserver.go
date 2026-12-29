@@ -3,12 +3,15 @@ package fileserver
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -174,6 +177,11 @@ func (s *FileServerService) serveAttachmentFile(w http.ResponseWriter, r *http.R
 	if readClass == access.MemoReadClassPublic {
 		w.Header().Set("Cache-Control", publicAttachmentCacheControl)
 	}
+	// External attachments carry no blob; their reference is the upstream URL
+	// the content lives at, so they are answered with a redirect.
+	if attachment.StorageType == storepb.AttachmentStorageType_EXTERNAL {
+		return serveExternalAttachment(w, r, attachment)
+	}
 	if attachment.StorageType != storepb.AttachmentStorageType_LOCAL && attachment.StorageType != storepb.AttachmentStorageType_S3 {
 		attachment, err = s.Store.GetAttachment(ctx, &store.FindAttachment{ID: &attachment.ID, GetBlob: true})
 		if err != nil {
@@ -252,6 +260,21 @@ func (s *FileServerService) serveUserAvatar(w http.ResponseWriter, r *http.Reque
 // File Serving Methods
 // =============================================================================
 
+// serveExternalAttachment redirects the client to an external attachment's
+// recorded URL. External rows carry no blob, so there is nothing to stream or
+// thumbnail locally; only http(s) targets are redirected so a malformed or
+// hostile reference cannot turn the file route into an open redirector for
+// other schemes.
+func serveExternalAttachment(w http.ResponseWriter, r *http.Request, attachment *store.Attachment) error {
+	target, err := url.Parse(attachment.Reference)
+	if err != nil || target.Hostname() == "" || (target.Scheme != "http" && target.Scheme != "https") {
+		return &httphandler.Error{Code: http.StatusInternalServerError, Message: "attachment has no servable external URL"}
+	}
+	setSecurityHeaders(w)
+	http.Redirect(w, r, attachment.Reference, http.StatusFound)
+	return nil
+}
+
 // serveMediaStream serves video/audio files using streaming to avoid memory exhaustion.
 func (s *FileServerService) serveMediaStream(w http.ResponseWriter, r *http.Request, attachment *store.Attachment, contentType string) error {
 	setSecurityHeaders(w)
@@ -265,9 +288,12 @@ func (s *FileServerService) serveMediaStream(w http.ResponseWriter, r *http.Requ
 		return s.streamS3Object(w, r, attachment, contentType)
 
 	default:
-		// Database storage fallback.
-		modTime := time.Unix(attachment.UpdatedTs, 0)
-		http.ServeContent(w, r, attachment.Filename, modTime, bytes.NewReader(attachment.Blob))
+		// Database storage fallback. Clients revalidate against a hash of the
+		// content: updated_ts is the attachment's place in its memo, not a
+		// content version, so it is not sent as Last-Modified.
+		sum := sha256.Sum256(attachment.Blob)
+		w.Header().Set("ETag", `"`+hex.EncodeToString(sum[:])+`"`)
+		http.ServeContent(w, r, attachment.Filename, time.Time{}, bytes.NewReader(attachment.Blob))
 		return nil
 	}
 }
@@ -367,17 +393,22 @@ func (s *FileServerService) resolveLocalPath(reference string) string {
 // instead of the plain-text page net/http would write for it.
 func (s *FileServerService) serveLocalFile(w http.ResponseWriter, r *http.Request, attachment *store.Attachment) error {
 	path := s.resolveLocalPath(attachment.Reference)
-	info, err := os.Stat(path)
+	file, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return &httphandler.Error{Code: http.StatusNotFound, Message: "attachment file not found", Cause: err}
 		}
 		return &httphandler.Error{Code: http.StatusInternalServerError, Message: "failed to read attachment file", Cause: err}
 	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return &httphandler.Error{Code: http.StatusInternalServerError, Message: "failed to read attachment file", Cause: err}
+	}
 	if info.IsDir() {
 		return &httphandler.Error{Code: http.StatusNotFound, Message: "attachment file not found"}
 	}
-	http.ServeFile(w, r, path)
+	http.ServeContent(w, r, attachment.Filename, info.ModTime(), file)
 	return nil
 }
 
@@ -766,10 +797,16 @@ func (s *FileServerService) checkAttachmentPermission(ctx context.Context, r *ht
 
 // getCurrentUser retrieves the current authenticated user from the request.
 // Authentication priority: Bearer token (Access Token V2 or PAT) > Refresh token cookie.
+// A stale, revoked or malformed session cookie counts as anonymous, so the caller
+// answers with its normal unauthenticated response instead of a server error.
 func (s *FileServerService) getCurrentUser(ctx context.Context, r *http.Request) (*store.User, error) {
 	authHeader := r.Header.Get("Authorization")
 	cookieHeader := r.Header.Get("Cookie")
-	return s.authenticator.AuthenticateToUser(ctx, authHeader, cookieHeader)
+	user, err := s.authenticator.AuthenticateToUser(ctx, authHeader, cookieHeader)
+	if errors.Is(err, auth.ErrInvalidRefreshToken) {
+		return nil, nil
+	}
+	return user, err
 }
 
 // =============================================================================

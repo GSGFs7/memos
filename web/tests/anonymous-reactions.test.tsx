@@ -15,10 +15,13 @@ import { UserSchema } from "@/types/proto/api/user_service_pb";
 
 const mocks = vi.hoisted(() => ({ add: vi.fn(), error: vi.fn() }));
 vi.mock("@/connect", () => ({ memoServiceClient: { addAnonymousMemoReaction: mocks.add } }));
-vi.mock("react-hot-toast", () => ({ default: { error: mocks.error } }));
+vi.mock("@/lib/toast", () => ({ showErrorToast: mocks.error }));
 vi.mock("@/hooks/useCurrentUser", () => ({ default: () => undefined }));
 vi.mock("@/contexts/InstanceContext", () => ({
-  useInstance: () => ({ profile: { anonymousReactionChallenge: { provider: "turnstile", siteKey: "public" } } }),
+  useInstance: () => ({
+    memoRelatedSetting: { reactions: ["👍"] },
+    profile: { anonymousReactionChallenge: { provider: "turnstile", siteKey: "public" } },
+  }),
 }));
 vi.mock("@/utils/i18n", () => ({ useTranslate: () => (key: string) => key }));
 vi.mock("@/contexts/MentionResolutionContext", () => ({
@@ -42,7 +45,7 @@ describe("anonymous reactions", () => {
       ]),
     );
     expect(result.current.get("👍")?.anonymousCount).toBe(3);
-    expect(result.current.get("👍")?.users).toHaveLength(1);
+    expect(result.current.get("👍")?.names).toHaveLength(2);
   });
 
   it("persists successful additions and prevents simultaneous clicks from two entry points", () => {
@@ -96,7 +99,7 @@ describe("anonymous reactions", () => {
     await act(async () => {
       result.current.challengeDialog.props.onToken("expired");
     });
-    await waitFor(() => expect(result.current.pending).toBe(false));
+    await waitFor(() => expect(result.current.isPending).toBe(false));
     expect(result.current.hasReacted("👍")).toBe(false);
     expect(result.current.challengeDialog.props.reactionType).toBeNull();
     await act(async () => {
@@ -121,7 +124,7 @@ describe("anonymous reactions", () => {
     await act(async () => {
       result.current.challengeDialog.props.onToken("proof");
     });
-    await waitFor(() => expect(result.current.pending).toBe(false));
+    await waitFor(() => expect(result.current.isPending).toBe(false));
     expect(result.current.hasReacted("👍")).toBe(true);
     expect(result.current.challengeDialog.props.reactionType).toBeNull();
     expect(mocks.error).not.toHaveBeenCalled();

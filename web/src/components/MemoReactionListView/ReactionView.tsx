@@ -1,79 +1,68 @@
-import { FOCUS_VISIBLE_OUTLINE_CLASSES } from "@/components/ui/focus";
+import { Toggle } from "@usememos/ui";
 import { useInstance } from "@/contexts/InstanceContext";
-import useCurrentUser from "@/hooks/useCurrentUser";
+import { emojiName } from "@/lib/emoji";
 import { cn } from "@/lib/utils";
-import { State } from "@/types/proto/api/common_pb";
 import type { Memo } from "@/types/proto/api/memo_service_pb";
-import type { User } from "@/types/proto/api/user_service_pb";
 import { useReactionActions } from "./hooks";
 import ReactionContent from "./ReactionContent";
 import ReactionPreview from "./ReactionPreview";
 
-/**
- * A reaction is a token attached to the memo, not a control, so it takes the pill shape
- * the space and New badges use rather than the rounded box of a button, and like them it
- * has a faint resting surface: a token must read as one even where it cannot be pressed.
- * Everything else is the quiet grammar: 28px, 13px, muted ink that darkens under a light
- * wash, and the accent fill for the one that is on — your own reaction, or the add
- * control while its picker is open.
- */
-export const REACTION_PILL_CLASSES =
-  "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-muted/40 px-2.5 text-ui text-muted-foreground/70";
-const REACTION_PILL_INTERACTIVE_CLASSES = cn(
-  REACTION_PILL_CLASSES,
-  "cursor-pointer transition-colors hover:bg-muted/70 hover:text-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground data-popup-open:bg-accent data-popup-open:text-accent-foreground",
-  FOCUS_VISIBLE_OUTLINE_CLASSES,
-);
-/** The strip's add control is a control, not a token: a round quiet face of the pills' height with no resting surface. */
-export const REACTION_ADD_CLASSES = cn(REACTION_PILL_INTERACTIVE_CLASSES, "size-7 justify-center bg-transparent px-0 hover:bg-muted/60");
-
 interface Props {
   memo: Memo;
   reactionType: string;
-  users: User[];
-  anonymousCount?: number;
+  count: number;
+  names: string[];
 }
 
-const ReactionView = (props: Props) => {
-  const { memo, reactionType, users, anonymousCount = 0 } = props;
-  const currentUser = useCurrentUser();
+const ReactionView = ({ memo, reactionType, count, names }: Props) => {
+  const { hasReacted, handleReactionClick, isPending, canReact, canWithdraw, challengeDialog, anonymous } = useReactionActions({ memo });
   const { memoRelatedSetting } = useInstance();
-  const readonly = memo.state === State.ARCHIVED;
-
-  const { hasReacted, handleReactionClick, canReact, pending, challengeDialog } = useReactionActions({ memo });
-  const hasReaction = hasReacted(reactionType);
-  const reactionCount = users.length + anonymousCount;
-
-  const isClickable = canReact && !readonly;
+  const pressed = hasReacted(reactionType);
+  const clickable =
+    (canReact && (!anonymous || (!pressed && memoRelatedSetting.reactions.includes(reactionType)))) || (canWithdraw && pressed);
+  const stickers = memoRelatedSetting.reactionStickers;
   const label = (
-    <>
-      <span className="text-sm leading-none">
-        <ReactionContent reactionType={reactionType} stickers={memoRelatedSetting.reactionStickers} className="size-5" />
+    <span className="inline-flex items-center gap-1">
+      <span className="mu-body">
+        <ReactionContent reactionType={reactionType} stickers={stickers} className="size-5" />
       </span>
-      <span className="text-2xs tabular-nums text-muted-foreground/60">{reactionCount}</span>
-    </>
+      <span className="mu-caption tabular-nums">{count}</span>
+    </span>
   );
+  const accessibleName = `${stickers[reactionType]?.name ?? emojiName(reactionType)}: ${count}${names.length ? " · " + names.join(", ") : ""}`;
 
   return (
     <>
-      <ReactionPreview reactionType={reactionType} count={reactionCount}>
-        {isClickable ? (
-          <button
-            type="button"
-            className={REACTION_PILL_INTERACTIVE_CLASSES}
-            aria-pressed={hasReaction}
-            disabled={pending || (!currentUser && hasReaction)}
-            onClick={() => handleReactionClick(reactionType)}
+      <ReactionPreview reactionType={reactionType} names={names} count={count}>
+        {clickable ? (
+          <Toggle
+            variant="soft"
+            shape="pill"
+            size="sm"
+            className="shrink-0"
+            aria-label={accessibleName}
+            aria-disabled={isPending}
+            pressed={pressed}
+            onPressedChange={() => {
+              handleReactionClick(reactionType);
+            }}
           >
             {label}
-          </button>
+          </Toggle>
         ) : (
-          <span className={REACTION_PILL_CLASSES}>{label}</span>
+          <span
+            aria-label={accessibleName}
+            className={cn(
+              "inline-flex h-6 shrink-0 items-center rounded-mu-full px-2",
+              pressed ? "bg-mu-selected text-mu-text" : "bg-mu-hover text-mu-text-secondary",
+            )}
+          >
+            {label}
+          </span>
         )}
       </ReactionPreview>
       {challengeDialog}
     </>
   );
 };
-
 export default ReactionView;

@@ -29,3 +29,11 @@ The frontend uses the `anonymous_reaction` action. Each addition obtains a fresh
 `AddAnonymousMemoReaction` is available via Connect and `POST /api/memos/{uid}/reactions:anonymous`. This route is public but is not an auth-bootstrap route; private instances block anonymous access. The dedicated default IP limit is 20 attempts per minute, applied before Siteverify, in addition to the catch-all request budget. `--rate-limit=false` disables rate limiting. Configure `--trusted-proxies` for your deployment so callers cannot spoof the address used for limiting.
 
 SQLite, MySQL and PostgreSQL add the counter with `26.11/00__anonymous_reaction.sql`. The migrator recognizes the existing column from the personal `0.31.9` schema and preserves its aggregate counts. Official databases receive the column; fresh installs include it in `LATEST.sql`. No visitor identity or existing user reaction is migrated.
+
+## Amendments
+
+### 2026-12-29 (personal fork based on 26.11.3)
+
+Signed-in users can choose from the full emoji picker and configured stickers. Anonymous visitors
+remain limited to configured reactions. Migration `26.11/01__anonymous_reaction.sql` now follows the
+upstream attachment index. See [the upgrade guide](../upgrading-personal.md) for both 26.11.1 schemas.
